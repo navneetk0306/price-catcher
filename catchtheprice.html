@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Price Predictor: Economics Game</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.7.77/Tone.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600&family=Roboto+Mono:wght@700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Poppins', sans-serif;
+            background-color: #f0f4f8; /* Light gray-blue background */
+            color: #1e293b; /* Slate 800 */
+            overflow: hidden;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+        }
+        canvas {
+            background-color: #ffffff;
+            display: block;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
+            border: 1px solid #e2e8f0; /* Slate 200 */
+        }
+        .game-ui-text {
+            font-family: 'Roboto Mono', monospace;
+            font-weight: 700;
+        }
+        .modal {
+            background-color: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(5px);
+        }
+        .btn-primary {
+            background-color: #3b82f6; /* Blue 500 */
+            transition: background-color 0.2s ease-in-out;
+        }
+        .btn-primary:hover {
+            background-color: #2563eb; /* Blue 600 */
+        }
+    </style>
+</head>
+<body class="select-none">
+    
+    <div id="game-container" class="relative w-full h-full flex items-center justify-center p-4">
+        <!-- Game UI -->
+        <div id="ui-container" class="absolute top-0 left-0 w-full p-4 z-10 hidden">
+            <div class="max-w-4xl mx-auto flex justify-between items-start text-xl md:text-2xl game-ui-text">
+                <div class="bg-white/80 p-2 rounded-lg">Score: <span id="score">0</span></div>
+                <div class="w-2/3 text-center bg-white/80 p-2 rounded-lg leading-tight">
+                    <p id="scenario-text" class="text-base md:text-xl font-sans font-semibold"></p>
+                </div>
+                <div class="bg-white/80 p-2 rounded-lg">Lives: <span id="lives">3</span></div>
+            </div>
+        </div>
+
+        <canvas id="gameCanvas"></canvas>
+
+        <!-- Start Modal -->
+        <div id="startModal" class="modal absolute inset-0 m-auto w-11/12 max-w-lg h-fit p-8 rounded-2xl shadow-lg flex flex-col items-center justify-center text-center z-20 border border-slate-200">
+            <h1 class="text-4xl md:text-5xl font-bold mb-4 game-ui-text text-blue-600">Price Predictor</h1>
+            <p class="mb-6 text-slate-600">An economic scenario will appear. Catch the arrow that shows the effect on the price!</p>
+            <p class="mb-1 text-slate-600">Catch <span class="font-bold text-green-600">↑</span> if the price will <span class="font-bold">RISE</span>.</p>
+            <p class="mb-8 text-slate-600">Catch <span class="font-bold text-red-600">↓</span> if the price will <span class="font-bold">FALL</span>.</p>
+            <button id="startButton" class="btn-primary game-ui-text text-xl text-white font-bold py-3 px-10 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300">
+                Start Game
+            </button>
+        </div>
+        
+        <!-- Game Over Modal -->
+        <div id="gameOverModal" class="modal absolute inset-0 m-auto w-11/12 max-w-lg h-fit p-8 rounded-2xl shadow-lg flex-col items-center justify-center text-center z-20 hidden border border-slate-200">
+            <h1 class="text-4xl font-bold mb-2 game-ui-text text-slate-800">Game Over</h1>
+            <p class="text-xl mb-4 text-slate-600">Final Score: <span id="finalScore" class="font-bold text-blue-600"></span></p>
+            <button id="restartButton" class="btn-primary game-ui-text text-xl text-white font-bold py-3 px-10 rounded-lg focus:outline-none focus:ring-4 focus:ring-blue-300">
+                Play Again
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // UI Elements
+        const uiContainer = document.getElementById('ui-container');
+        const scoreEl = document.getElementById('score');
+        const livesEl = document.getElementById('lives');
+        const scenarioTextEl = document.getElementById('scenario-text');
+        const startModal = document.getElementById('startModal');
+        const gameOverModal = document.getElementById('gameOverModal');
+        const startButton = document.getElementById('startButton');
+        const restartButton = document.getElementById('restartButton');
+        const finalScoreEl = document.getElementById('finalScore');
+        
+        let score, lives, gameObjects, player, mouseX, gameLoopId;
+        let isGameOver = true;
+
+        // Sound Synthesis
+        const synth = new Tone.Synth().toDestination();
+        function playSound(note) {
+            if (Tone.context.state !== 'running') { Tone.context.resume(); }
+            synth.triggerAttackRelease(note, "8n");
+        }
+
+        const economicScenarios = [
+            { text: "Drought hits coffee farms, reducing the harvest.", effect: 'up' },
+            { text: "A new phone model becomes a viral sensation.", effect: 'up' },
+            { text: "Government offers subsidies for solar panels.", effect: 'down' },
+            { text: "A competitor launches a cheaper alternative phone.", effect: 'down' },
+            { text: "A popular celebrity endorses a brand of sneakers.", effect: 'up' },
+            { text: "Factory automation improves manufacturing efficiency.", effect: 'down' },
+            { text: "A bumper crop leads to a surplus of wheat.", effect: 'down' },
+            { text: "Import taxes on foreign cars are increased.", effect: 'up' },
+            { text: "Unusually warm winter reduces demand for heating oil.", effect: 'down' },
+            { text: "A key component for making laptops becomes scarce.", effect: 'up' },
+        ];
+        let currentScenario = {};
+
+        class Player {
+            constructor(x, y, width, height) {
+                this.x = x;
+                this.y = y;
+                this.width = width;
+                this.height = height;
+            }
+
+            draw() {
+                // Draw price tag shape
+                ctx.fillStyle = '#3b82f6'; // Blue-500
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y);
+                ctx.lineTo(this.x + this.width, this.y);
+                ctx.lineTo(this.x + this.width, this.y - this.height);
+                ctx.lineTo(this.x, this.y - this.height);
+                ctx.lineTo(this.x + this.width / 2, this.y - this.height * 1.5);
+                ctx.closePath();
+                ctx.fill();
+
+                // Draw hole
+                ctx.fillStyle = 'white';
+                ctx.beginPath();
+                ctx.arc(this.x + this.width / 2, this.y - this.height * 0.8, this.width / 10, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            update() {
+                this.x = mouseX - this.width / 2;
+                if (this.x < 0) this.x = 0;
+                if (this.x + this.width > canvas.width) this.x = canvas.width - this.width;
+                this.draw();
+            }
+        }
+
+        class FallingArrow {
+            constructor(x, y, size, speed, type) {
+                this.x = x;
+                this.y = y;
+                this.size = size;
+                this.speed = speed;
+                this.type = type; // 'up' or 'down'
+                this.isCorrect = (this.type === currentScenario.effect);
+            }
+            
+            draw() {
+                ctx.fillStyle = this.type === 'up' ? '#16a34a' : '#dc2626'; // Green-600 or Red-600
+                ctx.font = `bold ${this.size}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                const arrowChar = this.type === 'up' ? '↑' : '↓';
+                ctx.fillText(arrowChar, this.x, this.y);
+            }
+
+            update() {
+                this.y += this.speed;
+                this.draw();
+            }
+        }
+
+        function setCanvasSize() {
+            const maxWidth = 800;
+            const maxHeight = 600;
+            const aspectRatio = maxWidth / maxHeight;
+            
+            let container = document.getElementById('game-container');
+            let width = container.clientWidth * 0.95;
+            let height = container.clientHeight * 0.95;
+
+            if (width / height > aspectRatio) {
+                width = height * aspectRatio;
+            } else {
+                height = width / aspectRatio;
+            }
+            
+            canvas.width = Math.min(width, maxWidth);
+            canvas.height = Math.min(height, maxHeight);
+
+            if (player) {
+                player.y = canvas.height - 20;
+            }
+        }
+
+        function init() {
+            setCanvasSize();
+            score = 0;
+            lives = 3;
+            isGameOver = false;
+            
+            scoreEl.innerText = score;
+            livesEl.innerText = lives;
+
+            player = new Player(canvas.width / 2 - 30, canvas.height - 20, 60, 40);
+            mouseX = canvas.width / 2;
+
+            uiContainer.classList.remove('hidden');
+            gameOverModal.classList.add('hidden');
+            startModal.classList.add('hidden');
+            
+            nextScenario();
+            if (gameLoopId) cancelAnimationFrame(gameLoopId);
+            gameLoop();
+        }
+
+        function nextScenario() {
+            gameObjects = [];
+            currentScenario = economicScenarios[Math.floor(Math.random() * economicScenarios.length)];
+            scenarioTextEl.innerText = currentScenario.text;
+
+            const arrowTypes = ['up', 'down'];
+            const positions = [canvas.width * 0.25, canvas.width * 0.75].sort(() => Math.random() - 0.5);
+
+            arrowTypes.forEach((type, index) => {
+                const speed = 2 + Math.random();
+                const newArrow = new FallingArrow(
+                    positions[index], -30, 60, speed, type
+                );
+                gameObjects.push(newArrow);
+            });
+        }
+
+        function updateGameObjects() {
+            for (let i = gameObjects.length - 1; i >= 0; i--) {
+                const obj = gameObjects[i];
+                obj.update();
+
+                const playerTop = player.y - player.height * 1.5;
+                if (obj.x > player.x && obj.x < player.x + player.width &&
+                    obj.y > playerTop && obj.y < player.y) {
+                    handleCollision(obj);
+                    return; 
+                }
+
+                if (obj.y - 30 > canvas.height) {
+                    if (obj.isCorrect) {
+                        playSound('C3');
+                        lives--;
+                        livesEl.innerText = lives;
+                        if (lives <= 0) { gameOver(); return; }
+                        nextScenario();
+                    }
+                    gameObjects.splice(i, 1);
+                }
+            }
+             if (gameObjects.length === 0) {
+                 nextScenario();
+             }
+        }
+        
+        function handleCollision(obj) {
+            if (obj.isCorrect) {
+                playSound('C5');
+                score++;
+                scoreEl.innerText = score;
+            } else {
+                playSound('C3');
+                lives--;
+                livesEl.innerText = lives;
+                if (lives <= 0) {
+                    gameOver();
+                    return;
+                }
+            }
+            nextScenario();
+        }
+        
+        function gameOver() {
+            isGameOver = true;
+            cancelAnimationFrame(gameLoopId);
+            finalScoreEl.innerText = score;
+            uiContainer.classList.add('hidden');
+            gameOverModal.classList.remove('hidden');
+        }
+
+        function gameLoop() {
+            if (isGameOver) return;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            player.update();
+            updateGameObjects();
+            gameLoopId = requestAnimationFrame(gameLoop);
+        }
+        
+        window.addEventListener('resize', () => { if(!isGameOver) { setCanvasSize(); } });
+        canvas.addEventListener('mousemove', e => {
+            const rect = canvas.getBoundingClientRect();
+            mouseX = e.clientX - rect.left;
+        });
+        canvas.addEventListener('touchmove', e => {
+             e.preventDefault();
+             const rect = canvas.getBoundingClientRect();
+             mouseX = e.touches[0].clientX - rect.left;
+        }, { passive: false });
+
+        startButton.addEventListener('click', init);
+        restartButton.addEventListener('click', init);
+
+        setCanvasSize();
+    </script>
+</body>
+</html>
